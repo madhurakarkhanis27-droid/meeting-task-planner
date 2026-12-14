@@ -373,7 +373,7 @@ export function renderDashboard(user) {
       }
     })()
 
-    const aiServiceHint = 'FastAPI is unreachable. Start the AI/ML service at the configured VITE_AI_API_BASE_URL (default: http://localhost:8001) to run this tool.'
+    const aiServiceHint = 'FastAPI is unreachable. Check that the AI/ML service is running and its API URL is configured.'
     async function runAiTool(button, output, action) {
       button.disabled = true
       output.textContent = 'Running…'

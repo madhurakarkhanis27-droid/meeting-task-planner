@@ -1,4 +1,4 @@
-const AI_API_BASE_URL = (import.meta.env.VITE_AI_API_BASE_URL || 'http://localhost:8001').replace(/\/$/, '')
+const AI_API_BASE_URL = (import.meta.env.VITE_AI_API_BASE_URL || '/ai').replace(/\/$/, '')
 
 async function request(path, options = {}) {
   const response = await fetch(`${AI_API_BASE_URL}${path}`, {

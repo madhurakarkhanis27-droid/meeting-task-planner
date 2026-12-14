@@ -105,6 +105,11 @@ public class AuthController {
         if (isSecure) jwtCookie.append("; Secure");
         response.addHeader("Set-Cookie", jwtCookie.toString());
 
+        StringBuilder legacyJwtCookie = new StringBuilder();
+        legacyJwtCookie.append("JWT=; Path=/; HttpOnly; Max-Age=0; SameSite=Strict");
+        if (isSecure) legacyJwtCookie.append("; Secure");
+        response.addHeader("Set-Cookie", legacyJwtCookie.toString());
+
         StringBuilder refreshCookie = new StringBuilder();
         refreshCookie.append("REFRESH_TOKEN=; Path=/api/auth; HttpOnly; Max-Age=0; SameSite=Strict");
         if (isSecure) refreshCookie.append("; Secure");

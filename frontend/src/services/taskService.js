@@ -2,7 +2,7 @@
 import { throwApiError, readJson } from './apiErrors.js'
 import { getCurrentSession } from './authService.js'
 
-const API_BASE_URL = 'http://localhost:8081/api'
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api'
 
 function csrfHeaders(json = false) {
   const token = document.cookie.split('; ').find(cookie => cookie.startsWith('XSRF-TOKEN='))

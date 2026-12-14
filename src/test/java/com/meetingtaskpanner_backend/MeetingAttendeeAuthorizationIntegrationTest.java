@@ -28,7 +28,9 @@ import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -117,6 +119,31 @@ class MeetingAttendeeAuthorizationIntegrationTest {
                 value.startsWith("JWT_TOKEN=; Path=/") && value.contains("Max-Age=0")));
         assertTrue(setCookies.stream().anyMatch(value ->
                 value.startsWith("JWT=; Path=/") && value.contains("Max-Age=0")));
+    }
+
+    @Test
+    void dockerFrontendAndExistingLocalOriginsCanPreflightApiRequests() throws Exception {
+        for (String origin : List.of(
+                "http://localhost:8080",
+                "http://localhost:3000",
+                "http://localhost:5173",
+                "http://192.168.1.52:5173")) {
+            mockMvc.perform(options("/api/auth/login")
+                            .header("Origin", origin)
+                            .header("Access-Control-Request-Method", "POST")
+                            .header("Access-Control-Request-Headers",
+                                    "authorization,content-type,x-xsrf-token"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Access-Control-Allow-Origin", origin))
+                    .andExpect(header().string("Access-Control-Allow-Credentials", "true"))
+                    .andExpect(header().string("Access-Control-Allow-Methods",
+                            org.hamcrest.Matchers.containsString("POST")))
+                    .andExpect(header().string("Access-Control-Allow-Headers",
+                            org.hamcrest.Matchers.allOf(
+                                    org.hamcrest.Matchers.containsString("authorization"),
+                                    org.hamcrest.Matchers.containsString("content-type"),
+                                    org.hamcrest.Matchers.containsString("x-xsrf-token"))));
+        }
     }
 
     @Test
