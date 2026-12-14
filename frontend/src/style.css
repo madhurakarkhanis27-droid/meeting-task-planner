@@ -744,7 +744,12 @@ body {
 
 .sidebar {
   width: 250px;
+  height: 100vh;
   min-height: 100vh;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  overflow-y: auto;
   background: #075e59;
   color: #ffffff;
   display: flex;
@@ -834,7 +839,10 @@ body {
 
   .sidebar {
     width: 100%;
+    height: auto;
     min-height: auto;
+    position: relative;
+    overflow: visible;
     padding: 15px;
   }
 
@@ -1054,6 +1062,40 @@ body {
 .employee-task-update input { width: 90px; }
 .form-feedback, .project-load-error { color: #b42318; margin-top: 8px; }
 .empty-state { color: var(--text-muted); padding: 24px; background: white; border: 1px dashed var(--border); border-radius: 12px; }
+
+/* AI planning insights */
+.ai-insights { margin-top: 22px; }
+.ai-table-wrap { overflow-x: auto; }
+.ai-table { width: 100%; border-collapse: collapse; min-width: 680px; }
+.ai-table th, .ai-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; }
+.ai-table thead th { color: var(--text-muted); font-weight: 600; background: #f7fbfb; }
+.ai-table tbody th { color: var(--text-dark); font-weight: 600; }
+.risk-badge { display: inline-block; border-radius: 20px; padding: 5px 10px; font-size: 11px; font-weight: 700; background: #eef2f6; color: #475467; }
+.risk-high { background: #fee4e2; color: #b42318; }
+.risk-medium { background: #fef0c7; color: #93370d; }
+.risk-low { background: #dcfae6; color: #067647; }
+.ai-note, .ai-result { color: var(--text-muted); font-size: 13px; line-height: 1.5; margin-top: 12px; }
+.project-ai-panel { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
+.ai-action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.ai-action-grid h4 { margin-bottom: 8px; }
+.ai-action-grid article > p { color: var(--text-muted); font-size: 13px; margin-bottom: 14px; }
+.ai-form, .recommendation-tools { display: grid; gap: 10px; }
+.ai-form label, .recommendation-tools label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; font-weight: 600; }
+.ai-form input, .ai-form select, .recommendation-tools input { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; color: var(--text-dark); background: white; font: inherit; }
+.ai-form .primary-action { justify-self: start; }
+.recommendation-tools { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+.recommendation-tools > button { justify-self: start; border: 1px solid var(--border); border-radius: 8px; background: white; padding: 9px 12px; font: inherit; cursor: pointer; }
+.recommendation-tools small { color: var(--text-muted); }
+.ai-service-status { color: #93370d; font-size: 13px; margin-top: 10px; }
+.ai-tools-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.ai-tool-card { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 20px; background: #fff; border: 1px solid var(--border); border-radius: 12px; }
+.ai-tool-card h3 { color: var(--text-dark); font-size: 16px; }
+.ai-tool-card > p { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.ai-tool-card > label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; font-weight: 600; }
+.ai-tool-card select, .ai-tool-card input { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; color: var(--text-dark); background: white; font: inherit; }
+.ai-tool-result { color: var(--text-muted); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.ai-tool-result ul { display: grid; gap: 6px; padding-left: 18px; }
+.ai-tools .ai-form { margin: 0; }
 
 @media (max-width: 680px) {
   .project-overview-grid { grid-template-columns: 1fr; }

@@ -38,27 +38,27 @@ export async function logout() {
   return true
 }
 
-export async function getCurrentUser() {
-  const response = await fetch(`${API_BASE_URL}/auth/me`, {
-    method: 'GET',
-    credentials: 'include'
-  })
-
-  if (response.ok) {
-    return await response.json()
-  }
-
-  if (response.status !== 401 && response.status !== 403) {
-    throw new Error('Unable to check your sign-in session.')
-  }
-
-  // If the short-lived access cookie expired, use the existing refresh cookie.
+function getCsrfToken() {
   const csrfCookie = document.cookie
     .split('; ')
     .find(cookie => cookie.startsWith('XSRF-TOKEN='))
-  const csrfToken = csrfCookie
+
+  return csrfCookie
     ? decodeURIComponent(csrfCookie.slice('XSRF-TOKEN='.length))
     : ''
+}
+
+async function refreshCurrentSession() {
+  let csrfToken = getCsrfToken()
+
+  if (!csrfToken) {
+    // Let Spring issue the readable CSRF cookie before the refresh POST.
+    await fetch(`${API_BASE_URL}/notifications/unread-count`, {
+      method: 'GET',
+      credentials: 'include'
+    }).catch(() => null)
+    csrfToken = getCsrfToken()
+  }
 
   if (!csrfToken) return null
 
@@ -68,12 +68,30 @@ export async function getCurrentUser() {
     headers: { 'X-XSRF-TOKEN': csrfToken }
   })
 
-  if (refreshResponse.status === 401 || refreshResponse.status === 403) {
-    return null
-  }
-  if (!refreshResponse.ok) {
-    throw new Error('Unable to refresh your sign-in session.')
+  if (refreshResponse.status === 401 || refreshResponse.status === 403) return null
+  if (!refreshResponse.ok) throw new Error('Unable to refresh your sign-in session.')
+  return refreshResponse.json()
+}
+
+export async function getCurrentSession() {
+  const response = await fetch(`${API_BASE_URL}/auth/me`, {
+    method: 'GET',
+    credentials: 'include'
+  })
+
+  if (response.ok) {
+    return { user: await response.json(), refreshed: false }
   }
 
-  return await refreshResponse.json()
+  if (response.status !== 401 && response.status !== 403) {
+    throw new Error('Unable to check your sign-in session.')
+  }
+
+  // If the short-lived access cookie expired, use the existing refresh cookie.
+  const user = await refreshCurrentSession()
+  return { user, refreshed: Boolean(user) }
+}
+
+export async function getCurrentUser() {
+  return (await getCurrentSession()).user
 }

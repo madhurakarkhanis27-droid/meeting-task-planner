@@ -4,9 +4,10 @@ import {
   getTeamMembers,
   getUserTeams,
   getAllUsers,
-  getTeamProjects
+  getTeamProjects,
+  getProjectTeams
 } from '../services/teamService.js'
-import { getProjectById } from '../services/projectService.js'
+import { getProjects } from '../services/projectService.js'
 import { escapeHtml } from '../utils/html.js'
 
 export async function renderTeams(user, onBack) {
@@ -55,6 +56,7 @@ export async function renderTeams(user, onBack) {
   let allTeams = []
   let allUsers = []
   let myTeamIds = []
+  let companyProjectsPromise
 
   const userMap = new Map(
     allUsers.map(item => [Number(item.id), item])
@@ -116,16 +118,17 @@ export async function renderTeams(user, onBack) {
 
           try {
             const assignments = await getTeamProjects(team.id)
-            const projectResults = await Promise.allSettled(
-              assignments.map(assignment =>
-                getProjectById(assignment.projectId)
-              )
+            const companyProjects = assignments.length
+              ? await (companyProjectsPromise ||= getProjects())
+              : []
+            const projectsById = new Map(
+              companyProjects.map(project => [Number(project.id), project])
             )
-            const projects = projectResults
-              .filter(result => result.status === 'fulfilled')
-              .map(result => result.value)
+            const projects = assignments
+              .map(assignment => projectsById.get(Number(assignment.projectId)))
+              .filter(Boolean)
 
-            const failedProjectCount = projectResults.length - projects.length
+            const failedProjectCount = assignments.length - projects.length
 
             projectMarkup = projects.length
               ? `
@@ -214,10 +217,11 @@ export async function renderTeams(user, onBack) {
   }
 
   try {
+    const isProjectManager = String(user.role || '').replace(/^ROLE_/, '').toUpperCase() === 'PROJECT_MANAGER'
     const [teams, users, myTeams] = await Promise.all([
       getAllTeams(),
       getAllUsers(),
-      getUserTeams(user.id)
+      isProjectManager ? Promise.resolve([]) : getUserTeams(user.id)
     ])
 
     allTeams = teams
@@ -233,10 +237,24 @@ export async function renderTeams(user, onBack) {
       userMap.set(Number(item.id), item)
     })
 
-    myTeamIds = myTeams.map(item => Number(item.teamId))
-    allTeams
-      .filter(team => Number(team.teamLeadUserId) === Number(user.id))
-      .forEach(team => myTeamIds.push(Number(team.id)))
+    if (isProjectManager) {
+      companyProjectsPromise ||= getProjects()
+      const projects = await companyProjectsPromise
+      const managedProjectIds = projects
+        .filter(project => Number(project.managerId) === Number(user.id))
+        .map(project => project.id)
+      const projectTeamRows = await Promise.all(
+        managedProjectIds.map(projectId => getProjectTeams(projectId))
+      )
+      myTeamIds = projectTeamRows
+        .flat()
+        .map(assignment => Number(assignment.teamId))
+    } else {
+      myTeamIds = myTeams.map(item => Number(item.teamId))
+      allTeams
+        .filter(team => Number(team.teamLeadUserId) === Number(user.id))
+        .forEach(team => myTeamIds.push(Number(team.id)))
+    }
     myTeamIds = [...new Set(myTeamIds)]
 
     await displayTeams('all')

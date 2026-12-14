@@ -3,6 +3,7 @@ import { getProjectTasks, createProjectTask, updateProjectTask, deleteProjectTas
 import { getTeamById, getTeamMembers, getAllUsers, getProjectTeams } from '../services/teamService.js'
 import { escapeHtml } from '../utils/html.js'
 import { extractAssignedTeamIds, mapTeamMembersToPeople, resolveTeamLeadName } from '../utils/projectTeamMapping.js'
+import { predictProjectRisk, predictDeadline, getRuleBasedEmployeeRecommendations } from '../services/aiService.js'
 
 const h = value => escapeHtml(value ?? '')
 const roleOf = user => String(user.role || '').replace(/^ROLE_/, '').toUpperCase()
@@ -39,6 +40,14 @@ export async function renderProjectDetails(user, projectId, onBack) {
               <article class="project-info-card project-progress-card"><h3>Task completion</h3><strong id="projectCompletion">—</strong><div class="task-progress"><div id="projectCompletionBar" class="task-progress-fill" style="width:0%"></div></div><p id="projectCompletionSummary">Loading task progress…</p></article>
             </div>
             <p id="overviewError" class="form-feedback" role="status"></p>
+            ${roleOf(user) === 'PROJECT_MANAGER' && Number(project.managerId) === Number(user.id) ? `
+            <section class="project-ai-panel" aria-labelledby="projectAiTitle">
+              <div class="section-heading"><h3 id="projectAiTitle">Planning insights</h3><p>Model outputs support planning and should be reviewed alongside project context.</p></div>
+              <div class="ai-action-grid">
+                <article class="project-info-card"><h4>Project risk estimate</h4><p>Uses this project's task status and progress summary.</p><button id="projectRiskButton" class="primary-action" type="button">Estimate project risk</button><p id="projectRiskResult" class="ai-result" aria-live="polite"></p></article>
+                <article class="project-info-card"><h4>Task duration estimate</h4><form id="deadlinePredictionForm" class="ai-form"><label>Task priority<select name="task_priority"><option>LOW</option><option selected>MEDIUM</option><option>HIGH</option><option>URGENT</option></select></label><label>Department<input name="department" value="GENERAL" required></label><label>Planned duration (days)<input name="planned_duration_days" type="number" min="1" value="7" required></label><button class="primary-action" type="submit">Estimate duration</button><p class="ai-result" aria-live="polite"></p></form></article>
+              </div>
+            </section>` : ''}
           </section>
           <section class="project-detail-section" id="teamsSection"><h3>Assigned Teams</h3><div id="projectTeamsList" class="project-team-grid"><p>Loading assigned teams…</p></div><p id="teamsError" class="form-feedback" role="status"></p></section>
           <section class="project-detail-section" id="membersSection"><h3>Team Members</h3><div id="projectTeamMembersList" class="project-team-grid"><p>Loading team members…</p></div><p id="membersError" class="form-feedback" role="status"></p></section>
@@ -61,8 +70,48 @@ export async function renderProjectDetails(user, projectId, onBack) {
   let tasks = []
   let assignedTeams = []
   let teamMemberRows = []
+  let teamMemberRowsPromise
+  let teamLoadError = null
   let userLoadError = null
   let membershipLoadError = null
+
+  if (isManager) {
+    document.querySelector('#projectRiskButton').addEventListener('click', async event => {
+      const button = event.currentTarget
+      const output = document.querySelector('#projectRiskResult')
+      button.disabled = true
+      output.textContent = 'Estimating project risk…'
+      try {
+        if (!tasks.length && !document.querySelector('#projectTaskList').textContent.includes('No tasks')) {
+          await loadTaskData()
+        }
+        const total = tasks.length
+        const completed = tasks.filter(task => ['COMPLETED', 'CLOSED'].includes(task.status)).length
+        const inProgress = tasks.filter(task => task.status === 'IN_PROGRESS').length
+        const pending = tasks.filter(task => task.status === 'PENDING').length
+        const overdue = tasks.filter(task => task.status === 'OVERDUE' || (task.deadline && task.deadline < new Date().toISOString().slice(0, 10) && !['COMPLETED', 'CLOSED'].includes(task.status))).length
+        const averageProgress = total ? tasks.reduce((sum, task) => sum + (Number(task.progress) || 0), 0) / total : 0
+        const result = await predictProjectRisk({ project_priority: project.priority || 'MEDIUM', total_tasks: total, completed_tasks: completed, in_progress_tasks: inProgress, pending_tasks: pending, overdue_tasks: overdue, average_progress: averageProgress, average_delay_days: 0, has_delay_history: 0 })
+        output.textContent = `${result.project_risk} risk · ${result.note || 'Prediction returned by the project risk model.'}`
+      } catch (error) { output.textContent = error.message }
+      finally { button.disabled = false }
+    })
+
+    document.querySelector('#deadlinePredictionForm').addEventListener('submit', async event => {
+      event.preventDefault()
+      const form = event.currentTarget
+      const button = form.querySelector('button[type="submit"]')
+      const output = form.querySelector('.ai-result')
+      const data = new FormData(form)
+      button.disabled = true
+      output.textContent = 'Estimating duration…'
+      try {
+        const result = await predictDeadline({ task_priority: data.get('task_priority'), department: data.get('department').trim(), project_priority: project.priority || 'MEDIUM', planned_duration_days: Number(data.get('planned_duration_days')) })
+        output.textContent = `Estimated completion: ${result.predicted_completion_days} days (planned: ${result.planned_duration_days} days).`
+      } catch (error) { output.textContent = error.message }
+      finally { button.disabled = false }
+    })
+  }
 
   function renderAssignedTeams() {
     const userMap = new Map(users.map(item => [Number(item.id), item]))
@@ -76,6 +125,18 @@ export async function renderProjectDetails(user, projectId, onBack) {
     const teamIds = extractAssignedTeamIds(assignments)
     return Promise.all(teamIds.map(teamId => getTeamById(teamId)))
   })()
+
+  function loadProjectTeamMemberRows() {
+    if (!teamMemberRowsPromise) {
+      teamMemberRowsPromise = teamsPromise.then(teams =>
+        Promise.all(teams.map(async team => ({
+          team,
+          members: await getTeamMembers(team.id)
+        })))
+      )
+    }
+    return teamMemberRowsPromise
+  }
 
   // Each section owns its loading and error state so a failed request stays local.
   void (async () => {
@@ -109,7 +170,7 @@ export async function renderProjectDetails(user, projectId, onBack) {
         return
       }
       const [results, loadedUsers] = await Promise.all([
-        Promise.all(teams.map(async team => ({ team, members: await getTeamMembers(team.id) }))),
+        loadProjectTeamMemberRows(),
         getAllUsers()
       ])
       users = loadedUsers
@@ -146,7 +207,7 @@ export async function renderProjectDetails(user, projectId, onBack) {
       const isProjectMember = projectMembers.some(member => Number(member.userId) === Number(user.id))
       const canUpdateOwn = role === 'EMPLOYEE' && isProjectMember && ownAssignment
       const teamLeadTeams = role === 'TEAM_LEAD' ? assignedTeams.filter(team => Number(team.teamLeadUserId) === Number(user.id)) : []
-      const canManage = privileged || isManager || teamLeadTeams.length > 0
+      const canManage = privileged || (isManager && !teamLoadError) || teamLeadTeams.length > 0
       return `<article class="project-task-card"><div class="project-task-card-heading"><div><h4>${h(task.title || 'Untitled task')}</h4><p>${h(task.description || 'No description available.')}</p></div><span class="project-status">${h(task.status)}</span></div><div class="project-task-meta"><span><strong>Priority:</strong> ${h(task.priority)}</span><span><strong>Start:</strong> Not available</span><span><strong>Deadline:</strong> ${h(task.deadline || 'Not specified')}</span><span><strong>Progress:</strong> ${Number(task.progress) || 0}%</span><span><strong>Created:</strong> ${h(task.createdAt ? new Date(task.createdAt).toLocaleDateString() : 'Not available')}</span><span><strong>Team:</strong> ${h(teamsForTask.join(', ') || 'Not specified')}</span></div><div class="task-progress"><div class="task-progress-fill" style="width:${Math.min(100, Math.max(0, Number(task.progress) || 0))}%"></div></div><div class="task-assignees"><strong>Responsible employees</strong>${assigned.length ? `<ul>${assigned.map(person => `<li>${h(person.name || `User #${person.id}`)} <small>#${Number(person.id)}</small>${person.progress != null ? `<span>${h(person.status)} · ${Number(person.progress)}%</span>` : ''}</li>`).join('')}</ul>` : '<p>Unassigned</p>'}</div>${canManage ? `<div class="project-task-actions"><button type="button" data-edit-task="${Number(task.id)}">Edit task</button><button type="button" class="danger-action" data-delete-task="${Number(task.id)}">Delete</button></div>` : canUpdateOwn ? `<form class="employee-task-update" data-progress-form="${Number(task.id)}"><label>My progress<input name="progress" type="number" min="0" max="100" value="${Number(ownAssignment.progress) || 0}"></label><label>My status<select name="status">${['PENDING','IN_PROGRESS','COMPLETED'].map(value => `<option ${ownAssignment.status === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label><button type="submit">Update my progress</button><p class="form-feedback" aria-live="polite"></p></form>` : ''}</article>`
     }).join('') : '<p class="empty-state">No tasks match this filter.</p>'
 
@@ -154,9 +215,11 @@ export async function renderProjectDetails(user, projectId, onBack) {
       const task = tasks.find(row => Number(row.id) === Number(button.dataset.editTask))
       const teamLeadTeams = role === 'TEAM_LEAD' ? assignedTeams.filter(team => Number(team.teamLeadUserId) === Number(user.id)) : []
       const authorizedTeamIds = new Set(teamLeadTeams.map(team => Number(team.id)))
+      const projectTeamIds = new Set(assignedTeams.map(team => Number(team.id)))
       const assignable = projectMembers.filter(member => {
-        if (['ADMIN', 'ORGANIZER', 'COLLECTOR'].includes(role) || isManager) return true
-        return teamMemberRows.some(row => authorizedTeamIds.has(Number(row.team.id)) && row.members.some(teamMember => Number(teamMember.userId) === Number(member.userId)))
+        if (privileged) return true
+        const allowedTeamIds = isManager ? projectTeamIds : authorizedTeamIds
+        return teamMemberRows.some(row => allowedTeamIds.has(Number(row.team.id)) && row.members.some(teamMember => Number(teamMember.userId) === Number(member.userId)))
       })
       const options = assignable.map(member => {
         const person = users.find(row => Number(row.id) === Number(member.userId))
@@ -218,6 +281,15 @@ export async function renderProjectDetails(user, projectId, onBack) {
     }
     const managerCanManage = privileged || isManager
     let canManage = managerCanManage
+    if (isManager) {
+      try {
+        assignedTeams = await teamsPromise
+        teamMemberRows = await loadProjectTeamMemberRows()
+      } catch (error) {
+        teamLoadError = error
+        document.querySelector('#tasksError').textContent = `Task assignment options are unavailable because project teams could not be loaded: ${error.message}`
+      }
+    }
     if (role === 'TEAM_LEAD' && !managerCanManage) {
       try {
         assignedTeams = await teamsPromise
@@ -232,19 +304,39 @@ export async function renderProjectDetails(user, projectId, onBack) {
       }
     }
     const canAssignMember = member => {
-      if (privileged || isManager) return true
-      if (role !== 'TEAM_LEAD') return false
-      return teamMemberRows.some(row => row.members.some(teamMember => Number(teamMember.userId) === Number(member.userId)))
+      if (privileged) return true
+      if (isManager || role === 'TEAM_LEAD') {
+        return teamMemberRows.some(row => row.members.some(teamMember => Number(teamMember.userId) === Number(member.userId)))
+      }
+      return false
     }
     const assignableProjectMembers = projectMembers.filter(canAssignMember)
-    const canCreate = canManage && !membershipLoadError
+    const canCreate = canManage && !membershipLoadError && !teamLoadError
     const action = document.querySelector('#taskCreateAction')
     const container = document.querySelector('#createTaskContainer')
     action.innerHTML = canCreate ? '<button id="newTaskButton" class="primary-action" type="button">Create task</button>' : ''
     if (canCreate) {
-      container.innerHTML = `<form id="createTaskForm" class="task-editor" hidden><h4>Create a project task</h4><label>Title<input name="title" required maxlength="200"></label><label>Description<textarea name="description" required rows="3"></textarea></label><div class="task-editor-row"><label>Priority<select name="priority"><option>LOW</option><option selected>MEDIUM</option><option>HIGH</option><option>URGENT</option></select></label><label>Deadline<input name="deadline" type="date" required></label></div><label>Assigned project members<select name="assignedUserIds" multiple>${assignableProjectMembers.map(member => { const person = users.find(row => Number(row.id) === Number(member.userId)); return `<option value="${Number(member.userId)}">${h(person?.name || `User #${member.userId}`)} (#${Number(member.userId)})</option>` }).join('')}</select><small>Use Ctrl or Command to choose multiple employees.</small></label><div class="task-editor-actions"><button class="primary-action" type="submit">Create task</button><button type="button" id="cancelCreateTask">Cancel</button></div><p class="form-feedback" id="createTaskFeedback" aria-live="polite"></p></form>`
+      container.innerHTML = `<form id="createTaskForm" class="task-editor" hidden><h4>Create a project task</h4><label>Title<input name="title" required maxlength="200"></label><label>Description<textarea name="description" required rows="3"></textarea></label><div class="task-editor-row"><label>Priority<select name="priority"><option>LOW</option><option selected>MEDIUM</option><option>HIGH</option><option>URGENT</option></select></label><label>Deadline<input name="deadline" type="date" required></label></div>${isManager ? '<div class="recommendation-tools"><label>Required skills (comma separated)<input id="requiredSkills" placeholder="Java, SQL, testing"></label><button id="recommendEmployees" type="button">Suggest project members</button><small>Rule-based matching uses skills, experience, and current workload.</small><p id="recommendationFeedback" class="ai-result" aria-live="polite"></p></div>' : ''}<label>Assigned project members<select name="assignedUserIds" multiple>${assignableProjectMembers.map(member => { const person = users.find(row => Number(row.id) === Number(member.userId)); return `<option value="${Number(member.userId)}">${h(person?.name || `User #${member.userId}`)} (#${Number(member.userId)})</option>` }).join('')}</select><small>Use Ctrl or Command to choose multiple employees.</small></label><div class="task-editor-actions"><button class="primary-action" type="submit">Create task</button><button type="button" id="cancelCreateTask">Cancel</button></div><p class="form-feedback" id="createTaskFeedback" aria-live="polite"></p></form>`
       document.querySelector('#newTaskButton').addEventListener('click', () => { const form = document.querySelector('#createTaskForm'); form.hidden = !form.hidden })
       document.querySelector('#cancelCreateTask').addEventListener('click', () => { const form = document.querySelector('#createTaskForm'); form.reset(); form.hidden = true })
+      if (isManager) document.querySelector('#recommendEmployees').addEventListener('click', async event => {
+        const button = event.currentTarget
+        const feedback = document.querySelector('#recommendationFeedback')
+        const skills = document.querySelector('#requiredSkills').value.split(',').map(skill => skill.trim()).filter(Boolean)
+        if (!skills.length) { feedback.textContent = 'Enter at least one skill.'; return }
+        button.disabled = true
+        feedback.textContent = 'Finding matching project members…'
+        try {
+          const result = await getRuleBasedEmployeeRecommendations(skills)
+          const projectMemberIds = new Set(assignableProjectMembers.map(member => Number(member.userId)))
+          const suggestions = (result.recommendations || []).filter(row => projectMemberIds.has(Number(row.user_id)))
+          const select = document.querySelector('#createTaskForm select[name="assignedUserIds"]')
+          const suggestedIds = new Set(suggestions.map(row => Number(row.user_id)))
+          for (const option of select.options) option.selected = suggestedIds.has(Number(option.value))
+          feedback.textContent = suggestions.length ? `Selected ${suggestions.length} matching project member${suggestions.length === 1 ? '' : 's'} using the rule-based ranking.` : 'No matching project members were found. The recommendation service may return employees outside this project, who cannot be assigned here.'
+        } catch (error) { feedback.textContent = error.message }
+        finally { button.disabled = false }
+      })
       document.querySelector('#createTaskForm').addEventListener('submit', async event => {
         event.preventDefault()
         const form = event.currentTarget

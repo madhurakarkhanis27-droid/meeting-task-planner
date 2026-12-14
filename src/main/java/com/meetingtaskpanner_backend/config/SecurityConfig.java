@@ -91,7 +91,18 @@ public class SecurityConfig {
                 .requestMatchers("/api/dashboard/employee/**")
                 .hasAnyRole("EMPLOYEE", "TEAM_LEAD")
 
-                // Meeting APIs
+                // Project managers may read only their own attendee meetings;
+                // MeetingService enforces the user-ID ownership check.
+                .requestMatchers(HttpMethod.GET, "/api/meetings/attendee/**")
+                .hasAnyRole(
+                    "ORGANIZER",
+                    "COLLECTOR",
+                    "EMPLOYEE",
+                    "PROJECT_MANAGER",
+                    "ADMIN"
+                )
+
+                // Meeting APIs (write operations remain restricted to existing roles)
                 .requestMatchers(
                     "/api/meetings",
                     "/api/meetings/**"

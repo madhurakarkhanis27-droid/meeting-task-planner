@@ -1,6 +1,15 @@
+let sessionExpiredEventDispatched = false
+
+export function resetSessionExpiredState() {
+  sessionExpiredEventDispatched = false
+}
+
 export async function throwApiError(response, fallbackMessage) {
   if (response.status === 401) {
-    window.dispatchEvent(new CustomEvent('app:session-expired'))
+    if (!sessionExpiredEventDispatched) {
+      sessionExpiredEventDispatched = true
+      window.dispatchEvent(new CustomEvent('app:session-expired'))
+    }
     throw new Error('Your session has expired. Please sign in again.')
   }
 

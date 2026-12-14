@@ -1,5 +1,6 @@
 
 import { throwApiError, readJson } from './apiErrors.js'
+import { getCurrentSession } from './authService.js'
 
 const API_BASE_URL = 'http://localhost:8081/api'
 
@@ -12,7 +13,29 @@ function csrfHeaders(json = false) {
 }
 
 async function sendTaskRequest(url, options, fallback) {
-  const response = await fetch(url, { credentials: 'include', ...options })
+  const send = (refreshCsrf = false) => {
+    const refreshedHeaders = { ...options.headers }
+    delete refreshedHeaders['X-XSRF-TOKEN']
+    const requestOptions = refreshCsrf
+      ? {
+          ...options,
+          headers: {
+            ...refreshedHeaders,
+            ...csrfHeaders(Boolean(options.headers?.['Content-Type']))
+          }
+        }
+      : options
+    return fetch(url, { credentials: 'include', ...requestOptions })
+  }
+  let response = await send()
+
+  if (response.status === 401) {
+    const session = await getCurrentSession().catch(() => null)
+    if (session?.user) {
+      response = await send(true)
+    }
+  }
+
   if (!response.ok) await throwApiError(response, fallback)
   if (response.status === 204) return null
   return readJson(response, 'The task response was empty or invalid.')
