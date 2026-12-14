@@ -464,6 +464,16 @@ public class TaskAssignmentService {
                     "You are not authorized to update this assignment");
         }
 
+        Task task = taskRepository.findById(assignment.getTaskId())
+                .orElseThrow(() -> new IllegalArgumentException("Task not found"));
+        if (securityUtils.isEmployee()
+                && task.getProjectId() != null
+                && !projectMemberRepository.existsByProjectIdAndUserId(
+                        task.getProjectId(), currentUserId)) {
+            throw new AccessDeniedException(
+                    "Project membership is required to update this project task");
+        }
+
         if (request == null
                 || request.getProgress() == null
                 || request.getProgress() < 0

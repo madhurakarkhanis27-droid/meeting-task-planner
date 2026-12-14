@@ -14,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 @Service
 @Transactional
@@ -91,21 +90,26 @@ public class ProjectTeamService {
         return projectTeamRepository.save(projectTeam);
     }
 
-    // View teams assigned to a project.
-    // Only Admin, Organizer or the project's own Project Manager can view.
+    // Every authenticated user can view all teams assigned to a project.
     @Transactional(readOnly = true)
     public List<ProjectTeam> getProjectTeams(Long projectId) {
 
-        validateProjectManagerAccess(projectId);
+        requireAuthenticatedRead();
+        if (projectId == null) {
+            throw new IllegalArgumentException("Project ID is required");
+        }
+        projectRepository.findById(projectId)
+                .orElseThrow(() -> new IllegalArgumentException("Project not found"));
 
         return projectTeamRepository.findByProjectId(projectId);
     }
 
-    // View projects linked to a team.
-    // Admin and Organizer can view all mappings.
-    // Project Managers can view only their own projects.
+    // View projects linked to a team. The controller restricts this read
+    // endpoint to authenticated users, who may all view every assignment.
     @Transactional(readOnly = true)
     public List<ProjectTeam> getTeamProjects(Long teamId) {
+
+        requireAuthenticatedRead();
 
         if (teamId == null) {
             throw new IllegalArgumentException("Team ID is required");
@@ -115,29 +119,13 @@ public class ProjectTeamService {
             throw new IllegalArgumentException("Team not found");
         }
 
-        List<ProjectTeam> mappings =
-                projectTeamRepository.findByTeamId(teamId);
+        return projectTeamRepository.findByTeamId(teamId);
+    }
 
-        if (securityUtils.isAdmin() || securityUtils.isOrganizer()) {
-            return mappings;
+    private void requireAuthenticatedRead() {
+        if (securityUtils.getCurrentUserId() == null) {
+            throw new AccessDeniedException("Authentication is required");
         }
-
-        if (!securityUtils.isProjectManager()) {
-            throw new AccessDeniedException(
-                    "You are not authorized to view these project-team mappings");
-        }
-
-        Long managerId = securityUtils.getCurrentUserId();
-
-        return mappings.stream()
-                .filter(mapping ->
-                        projectRepository.findById(mapping.getProjectId())
-                                .map(project ->
-                                        Objects.equals(
-                                                project.getManagerId(),
-                                                managerId))
-                                .orElse(false))
-                .collect(Collectors.toList());
     }
 
     // Remove a team assignment from a project.

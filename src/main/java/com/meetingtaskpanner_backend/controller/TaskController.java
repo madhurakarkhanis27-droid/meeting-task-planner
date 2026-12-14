@@ -86,6 +86,15 @@ public class TaskController {
                         taskService.getTasksByProject(projectId)));
     }
 
+    @PutMapping("/{taskId}")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Update a project task")
+    public ResponseEntity<TaskDTO> updateProjectTask(
+            @PathVariable Long taskId,
+            @RequestBody TaskDTO request) {
+        return ResponseEntity.ok(taskService.updateProjectTask(taskId, request));
+    }
+
     @GetMapping("/project/{projectId}/paged")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get paginated project tasks")

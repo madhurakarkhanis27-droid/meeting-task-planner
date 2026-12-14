@@ -76,9 +76,8 @@ public class TeamMemberService {
     @Transactional(readOnly = true)
     public List<TeamMember> getTeamMembers(Long teamId) {
 
-        Team team = getTeam(teamId);
-
-        validateTeamViewAccess(team);
+        requireAuthenticatedRead();
+        getTeam(teamId);
 
         return teamMemberRepository.findByTeamId(teamId);
     }
@@ -87,17 +86,10 @@ public class TeamMemberService {
     @Transactional(readOnly = true)
     public List<TeamMember> getUserTeams(Long userId) {
 
+        requireAuthenticatedRead();
+
         if (userId == null || !userRepository.existsById(userId)) {
             throw new IllegalArgumentException("User not found");
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (!isAdminOrOrganizer()
-                && !Objects.equals(currentUserId, userId)) {
-
-            throw new AccessDeniedException(
-                    "You can only view your own team memberships");
         }
 
         return teamMemberRepository.findByUserId(userId);
@@ -153,31 +145,9 @@ public class TeamMemberService {
         }
     }
 
-    // CHECK TEAM VIEW PERMISSIONS
-    private void validateTeamViewAccess(Team team) {
-
-        if (isAdminOrOrganizer()) {
-            return;
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException(
-                    "Authentication is required");
-        }
-
-        boolean isTeamLead =
-                securityUtils.isTeamLead()
-                && Objects.equals(currentUserId, team.getTeamLeadUserId());
-
-        boolean isMember =
-                teamMemberRepository.existsByTeamIdAndUserId(
-                        team.getId(), currentUserId);
-
-        if (!isTeamLead && !isMember) {
-            throw new AccessDeniedException(
-                    "You are not authorized to view this team's members");
+    private void requireAuthenticatedRead() {
+        if (securityUtils.getCurrentUserId() == null) {
+            throw new AccessDeniedException("Authentication is required");
         }
     }
 

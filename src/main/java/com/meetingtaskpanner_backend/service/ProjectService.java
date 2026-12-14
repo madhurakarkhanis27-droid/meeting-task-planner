@@ -2,11 +2,9 @@
 package com.meetingtaskpanner_backend.service;
 
 import com.meetingtaskpanner_backend.entity.Project;
-import com.meetingtaskpanner_backend.entity.ProjectMember;
 import com.meetingtaskpanner_backend.entity.Role;
 
 import com.meetingtaskpanner_backend.repository.ProjectRepository;
-import com.meetingtaskpanner_backend.repository.ProjectMemberRepository;
 import com.meetingtaskpanner_backend.repository.UserRepository;
 
 import com.meetingtaskpanner_backend.util.SecurityUtils;
@@ -17,26 +15,21 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 @Transactional
 public class ProjectService {
 
     private final ProjectRepository projectRepository;
-    private final ProjectMemberRepository projectMemberRepository;
     private final UserRepository userRepository;
     private final SecurityUtils securityUtils;
 
     public ProjectService(
             ProjectRepository projectRepository,
-            ProjectMemberRepository projectMemberRepository,
             UserRepository userRepository,
             SecurityUtils securityUtils) {
 
         this.projectRepository = projectRepository;
-        this.projectMemberRepository = projectMemberRepository;
         this.userRepository = userRepository;
         this.securityUtils = securityUtils;
     }
@@ -63,60 +56,16 @@ public class ProjectService {
 
     @Transactional(readOnly = true)
     public List<Project> getAllProjects() {
-
-        // ADMIN, ORGANIZER and HOD can view all projects.
-        if (securityUtils.isAdmin()
-                || securityUtils.isOrganizer()
-                || securityUtils.isHOD()) {
-
-            return projectRepository.findAll();
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException(
-                    "Authentication is required");
-        }
-
-        // Project managers can view projects they manage.
-        if (securityUtils.isProjectManager()) {
-
-            return projectRepository.findAll()
-                    .stream()
-                    .filter(project ->
-                            Objects.equals(
-                                    project.getManagerId(),
-                                    currentUserId))
-                    .collect(Collectors.toList());
-        }
-
-        // Employees and team leads can view projects
-        // in which they are directly registered as members.
-        if (securityUtils.isEmployee()
-                || securityUtils.isTeamLead()) {
-
-            Set<Long> projectIds = projectMemberRepository
-                    .findByUserId(currentUserId)
-                    .stream()
-                    .map(ProjectMember::getProjectId)
-                    .collect(Collectors.toSet());
-
-            return projectRepository.findAll()
-                    .stream()
-                    .filter(project ->
-                            projectIds.contains(project.getId()))
-                    .collect(Collectors.toList());
-        }
-
-        throw new AccessDeniedException(
-                "You are not authorized to view projects");
+        requireAuthenticatedProjectRead();
+        return projectRepository.findAll();
     }
 
     // ================= GET PROJECT BY ID =================
 
     @Transactional(readOnly = true)
     public Project getProjectById(Long id) {
+
+        requireAuthenticatedProjectRead();
 
         if (id == null) {
             throw new IllegalArgumentException(
@@ -127,8 +76,6 @@ public class ProjectService {
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Project not found with ID: " + id));
-
-        validateProjectViewAccess(project);
 
         return project;
     }
@@ -184,47 +131,13 @@ public class ProjectService {
         return projectRepository.save(existingProject);
     }
 
-    // ================= PROJECT VIEW ACCESS =================
+    // ================= PROJECT READ AUTHENTICATION =================
 
-    private void validateProjectViewAccess(Project project) {
-
-        // ADMIN, ORGANIZER and HOD can view all projects.
-        if (securityUtils.isAdmin()
-                || securityUtils.isOrganizer()
-                || securityUtils.isHOD()) {
-
-            return;
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
+    private void requireAuthenticatedProjectRead() {
+        if (securityUtils.getCurrentUserId() == null) {
             throw new AccessDeniedException(
                     "Authentication is required");
         }
-
-        // Project manager can view their own projects.
-        if (securityUtils.isProjectManager()
-                && Objects.equals(
-                        project.getManagerId(),
-                        currentUserId)) {
-
-            return;
-        }
-
-        // Employees and team leads must be project members.
-        if ((securityUtils.isEmployee()
-                || securityUtils.isTeamLead())
-                && projectMemberRepository
-                        .existsByProjectIdAndUserId(
-                                project.getId(),
-                                currentUserId)) {
-
-            return;
-        }
-
-        throw new AccessDeniedException(
-                "You are not authorized to view this project");
     }
 
     // ================= VALIDATE PROJECT MANAGER =================

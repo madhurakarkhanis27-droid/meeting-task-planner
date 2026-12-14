@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Bean;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -108,6 +109,11 @@ public class SecurityConfig {
                 ).authenticated()
 
                 // Task and project-task APIs
+                // Task reads are company-wide. Keep every write method under
+                // the existing role allowlist below.
+                .requestMatchers(HttpMethod.GET, "/api/tasks", "/api/tasks/**")
+                .authenticated()
+
                 .requestMatchers(
                     "/api/tasks",
                     "/api/tasks/**"

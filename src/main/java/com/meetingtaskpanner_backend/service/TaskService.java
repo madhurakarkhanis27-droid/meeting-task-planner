@@ -38,6 +38,9 @@ public class TaskService {
     private final SecurityUtils securityUtils;
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository projectMemberRepository;
+    private final ProjectTeamRepository projectTeamRepository;
+    private final TeamRepository teamRepository;
+    private final TeamMemberRepository teamMemberRepository;
 
     public TaskService(
             TaskRepository taskRepository,
@@ -49,7 +52,10 @@ public class TaskService {
             UserLogService userLogService,
             SecurityUtils securityUtils,
             ProjectRepository projectRepository,
-            ProjectMemberRepository projectMemberRepository) {
+            ProjectMemberRepository projectMemberRepository,
+            ProjectTeamRepository projectTeamRepository,
+            TeamRepository teamRepository,
+            TeamMemberRepository teamMemberRepository) {
 
         this.taskRepository = taskRepository;
         this.meetingRepository = meetingRepository;
@@ -61,6 +67,9 @@ public class TaskService {
         this.securityUtils = securityUtils;
         this.projectRepository = projectRepository;
         this.projectMemberRepository = projectMemberRepository;
+        this.projectTeamRepository = projectTeamRepository;
+        this.teamRepository = teamRepository;
+        this.teamMemberRepository = teamMemberRepository;
     }
 
     // =========================================================
@@ -149,7 +158,7 @@ public class TaskService {
         Project project = getProject(projectId);
 
         Long currentUserId = securityUtils.getCurrentUserId();
-        validateProjectManagerAccess(project, currentUserId);
+        validateProjectTaskManagementAccess(project, currentUserId);
 
         Task task = new Task();
         task.setTitle(request.getTitle().trim());
@@ -159,9 +168,9 @@ public class TaskService {
         task.setMeetingId(null);
         task.setProjectId(projectId);
         task.setNoteId(null);
-        Employee projectManagerEmployee = employeeRepository.findByUserId(currentUserId)
+        Employee projectManagerEmployee = employeeRepository.findByUserId(project.getManagerId())
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Employee profile not found for project manager: " + currentUserId));
+                        "Employee profile not found for project manager: " + project.getManagerId()));
 
         task.setDepartment(projectManagerEmployee.getDepartmentName());
         task.setStatus(TaskStatus.PENDING);
@@ -178,6 +187,11 @@ public class TaskService {
                 throw new IllegalArgumentException(
                         "User " + userId + " is not a member of project " + projectId);
             }
+            if (securityUtils.isTeamLead()
+                    && !isUserInLedProjectTeam(projectId, userId, currentUserId)) {
+                throw new AccessDeniedException(
+                        "Team leads may assign tasks only to members of their teams");
+            }
         }
 
         Task savedTask = taskRepository.save(task);
@@ -186,6 +200,53 @@ public class TaskService {
         logTaskAction("CREATE_PROJECT_TASK", savedTask);
 
         return mapToDTO(savedTask);
+    }
+
+    @Transactional
+    public TaskDTO updateProjectTask(Long taskId, TaskDTO request) {
+        validateTaskTitle(request);
+        Task task = getTask(taskId);
+        if (task.getProjectId() == null) {
+            throw new IllegalArgumentException("This task is not part of a project");
+        }
+        Project project = getProject(task.getProjectId());
+        validateProjectTaskManagementAccess(project, requireCurrentUser());
+
+        task.setTitle(request.getTitle().trim());
+        task.setDescription(request.getDescription());
+        if (request.getPriority() != null && !request.getPriority().isBlank()) {
+            task.setPriority(parsePriority(request.getPriority()));
+        }
+        if (request.getDeadline() != null) {
+            task.setDeadline(request.getDeadline());
+        }
+        if (request.getStatus() != null && !request.getStatus().isBlank()) {
+            task.setStatus(parseSingleStatus(request.getStatus()));
+        }
+        if (request.getProgress() != null) {
+            if (request.getProgress() < 0 || request.getProgress() > 100) {
+                throw new IllegalArgumentException("Progress must be between 0 and 100");
+            }
+            task.setProgress(request.getProgress());
+        }
+
+        List<Long> userIds = getRequestedUserIds(request);
+        for (Long userId : userIds) {
+            userRepository.findById(userId).orElseThrow(() ->
+                    new IllegalArgumentException("User not found or inactive: " + userId));
+            if (!projectMemberRepository.existsByProjectIdAndUserId(task.getProjectId(), userId)) {
+                throw new IllegalArgumentException("User " + userId + " is not a member of this project");
+            }
+            if (securityUtils.isTeamLead() && !isUserInLedProjectTeam(task.getProjectId(), userId, requireCurrentUser())) {
+                throw new AccessDeniedException("Team leads may assign tasks only to members of their teams");
+            }
+        }
+
+        taskAssignedUserRepository.deleteByTaskId(taskId);
+        Task saved = taskRepository.save(task);
+        saveAssignments(saved.getId(), userIds);
+        logTaskAction("UPDATE_PROJECT_TASK", saved);
+        return mapToDTO(saved, true);
     }
 
     // =========================================================
@@ -261,7 +322,7 @@ public class TaskService {
         validateProjectViewAccess(project);
 
         return taskRepository.findByProjectId(projectId).stream()
-                .map(this::mapToDTO)
+                .map(task -> mapToDTO(task, true))
                 .collect(Collectors.toList());
     }
 
@@ -276,7 +337,7 @@ public class TaskService {
 
         return PageMapper.toPagedResponse(
                 taskRepository.findByProjectId(projectId, pageable)
-                        .map(this::mapToDTO));
+                        .map(task -> mapToDTO(task, true)));
     }
 
     // =========================================================
@@ -319,11 +380,7 @@ public class TaskService {
             int page,
             int size) {
 
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (!canViewAllTasks() && !Objects.equals(userId, currentUserId)) {
-            throw new AccessDeniedException("You can only view your own tasks");
-        }
+        requireCurrentUser();
 
         Pageable pageable = PaginationUtils.createPageable(
                 page, size, "updatedAt", Sort.Direction.DESC);
@@ -366,6 +423,7 @@ public class TaskService {
         Long currentUserId = requireCurrentUser();
 
         Task task = getTask(taskId);
+        validateEmployeeProjectMembership(task, currentUserId);
         TaskAssignedUser assignment = getUserAssignment(taskId, currentUserId);
 
         TaskStatus newStatus = parseSingleStatus(status);
@@ -404,6 +462,7 @@ public class TaskService {
         Long currentUserId = requireCurrentUser();
 
         Task task = getTask(taskId);
+        validateEmployeeProjectMembership(task, currentUserId);
         TaskAssignedUser assignment = getUserAssignment(taskId, currentUserId);
 
         if (request.getProgress() != null) {
@@ -520,12 +579,17 @@ public class TaskService {
             validateMeetingManagementAccess(meeting);
         } else if (task.getProjectId() != null) {
             Project project = getProject(task.getProjectId());
-            validateProjectManagerAccess(project, currentUserId);
+            validateProjectTaskManagementAccess(project, currentUserId);
 
             if (!projectMemberRepository.existsByProjectIdAndUserId(
                     project.getId(), newUserId)) {
                 throw new IllegalArgumentException(
                         "Target user is not a member of this project");
+            }
+            if (securityUtils.isTeamLead()
+                    && !isUserInLedProjectTeam(project.getId(), newUserId, currentUserId)) {
+                throw new AccessDeniedException(
+                        "Team leads may assign tasks only to members of their teams");
             }
         } else {
             throw new IllegalArgumentException(
@@ -587,11 +651,7 @@ public class TaskService {
     // =========================================================
 
     public List<TaskDTO> getIncompleteTasksByDepartment(String department) {
-
-        if (!canViewAllTasks()) {
-            throw new AccessDeniedException(
-                    "Not authorized to view department tasks");
-        }
+        requireCurrentUser();
 
         List<Meeting> meetings = meetingRepository.findAll().stream()
                 .filter(m -> m.getDepartmentName() != null
@@ -615,11 +675,7 @@ public class TaskService {
 
     public PagedResponseDTO<TaskDTO> getIncompleteTasksByDepartment(
             String department, int page, int size) {
-
-        if (!canViewAllTasks()) {
-            throw new AccessDeniedException(
-                    "Not authorized to view department tasks");
-        }
+        requireCurrentUser();
 
         Pageable pageable = PaginationUtils.createPageable(
                 page, size, "deadline", Sort.Direction.ASC);
@@ -740,9 +796,7 @@ public class TaskService {
             int page,
             int size) {
 
-        if (!canViewAllTasks()) {
-            throw new AccessDeniedException("Not authorized to view all tasks");
-        }
+        requireCurrentUser();
 
         Pageable pageable = PaginationUtils.createPageable(
                 page, size, "updatedAt", Sort.Direction.DESC);
@@ -797,7 +851,7 @@ public class TaskService {
             validateMeetingManagementAccess(meeting);
         } else if (task.getProjectId() != null) {
             Project project = getProject(task.getProjectId());
-            validateProjectManagerAccess(project, currentUserId);
+            validateProjectTaskManagementAccess(project, currentUserId);
         } else {
             throw new IllegalArgumentException(
                     "Task is not associated with a meeting or project");
@@ -821,48 +875,46 @@ public class TaskService {
         return currentUserId;
     }
 
-    private boolean canViewAllTasks() {
-        return securityUtils.isAdmin()
-                || securityUtils.isOrganizer()
-                || securityUtils.isCollector()
-                || securityUtils.isHOD();
+    private void validateEmployeeProjectMembership(Task task, Long userId) {
+        if (securityUtils.isEmployee()
+                && task.getProjectId() != null
+                && !projectMemberRepository.existsByProjectIdAndUserId(
+                        task.getProjectId(), userId)) {
+            throw new AccessDeniedException(
+                    "Project membership is required to update this project task");
+        }
     }
 
-    private void validateProjectManagerAccess(
-            Project project, Long currentUserId) {
-
+    private void validateProjectTaskManagementAccess(Project project, Long currentUserId) {
         boolean privileged = securityUtils.isAdmin()
                 || securityUtils.isOrganizer()
                 || securityUtils.isCollector();
-
         boolean owningManager = securityUtils.isProjectManager()
                 && Objects.equals(project.getManagerId(), currentUserId);
+        boolean authorizedTeamLead = securityUtils.isTeamLead()
+                && projectTeamRepository.findByProjectId(project.getId()).stream()
+                        .map(ProjectTeam::getTeamId)
+                        .map(teamRepository::findById)
+                        .flatMap(java.util.Optional::stream)
+                        .anyMatch(team -> Objects.equals(team.getTeamLeadUserId(), currentUserId));
 
-        if (!privileged && !owningManager) {
+        if (!privileged && !owningManager && !authorizedTeamLead) {
             throw new AccessDeniedException(
-                    "Only the project manager, ADMIN, ORGANIZER or COLLECTOR can manage this project");
+                    "Only this project's manager or an assigned team lead may manage its tasks");
         }
     }
 
+    private boolean isUserInLedProjectTeam(Long projectId, Long assigneeId, Long leadId) {
+        return projectTeamRepository.findByProjectId(projectId).stream()
+                .map(ProjectTeam::getTeamId)
+                .map(teamRepository::findById)
+                .flatMap(java.util.Optional::stream)
+                .filter(team -> Objects.equals(team.getTeamLeadUserId(), leadId))
+                .anyMatch(team -> teamMemberRepository.existsByTeamIdAndUserId(team.getId(), assigneeId));
+    }
+
     private void validateProjectViewAccess(Project project) {
-
-        Long currentUserId = requireCurrentUser();
-
-        if (canViewAllTasks()) {
-            return;
-        }
-
-        boolean isManager = securityUtils.isProjectManager()
-                && Objects.equals(project.getManagerId(), currentUserId);
-
-        boolean isMember =
-                projectMemberRepository.existsByProjectIdAndUserId(
-                        project.getId(), currentUserId);
-
-        if (!isManager && !isMember) {
-            throw new AccessDeniedException(
-                    "You are not authorized to view this project's tasks");
-        }
+        requireCurrentUser();
     }
 
     private void validateMeetingManagementAccess(Meeting meeting) {
@@ -957,6 +1009,10 @@ public class TaskService {
     // =========================================================
 
     private TaskDTO mapToDTO(Task task) {
+        return mapToDTO(task, false);
+    }
+
+    private TaskDTO mapToDTO(Task task, boolean includeAllAssignees) {
 
         TaskDTO dto = new TaskDTO();
 
@@ -1017,17 +1073,6 @@ public class TaskService {
                     return summary;
                 })
                 .collect(Collectors.toList());
-
-        if (securityUtils.isEmployee()
-                || securityUtils.isTeamLead()) {
-
-            Long currentUserId = securityUtils.getCurrentUserId();
-
-            assignedUsers = assignedUsers.stream()
-                    .filter(u -> Objects.equals(
-                            u.getId(), currentUserId))
-                    .collect(Collectors.toList());
-        }
 
         dto.setAssignedUsers(assignedUsers);
 

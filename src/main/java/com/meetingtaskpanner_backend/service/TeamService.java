@@ -4,7 +4,6 @@ package com.meetingtaskpanner_backend.service;
 import com.meetingtaskpanner_backend.entity.Team;
 import com.meetingtaskpanner_backend.entity.Role;
 import com.meetingtaskpanner_backend.repository.TeamRepository;
-import com.meetingtaskpanner_backend.repository.TeamMemberRepository;
 import com.meetingtaskpanner_backend.repository.UserRepository;
 import com.meetingtaskpanner_backend.util.SecurityUtils;
 
@@ -20,18 +19,15 @@ import java.util.Objects;
 public class TeamService {
 
     private final TeamRepository teamRepository;
-    private final TeamMemberRepository teamMemberRepository;
     private final UserRepository userRepository;
     private final SecurityUtils securityUtils;
 
     public TeamService(
             TeamRepository teamRepository,
-            TeamMemberRepository teamMemberRepository,
             UserRepository userRepository,
             SecurityUtils securityUtils) {
 
         this.teamRepository = teamRepository;
-        this.teamMemberRepository = teamMemberRepository;
         this.userRepository = userRepository;
         this.securityUtils = securityUtils;
     }
@@ -61,43 +57,15 @@ public class TeamService {
     // GET ALL TEAMS
     @Transactional(readOnly = true)
     public List<Team> getAllTeams() {
-
-        if (isAdminOrOrganizer()) {
-            return teamRepository.findAll();
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException("Authentication is required");
-        }
-
-        if (securityUtils.isTeamLead()) {
-            return teamRepository.findAll().stream()
-                    .filter(team ->
-                            Objects.equals(
-                                    team.getTeamLeadUserId(), currentUserId)
-                            || teamMemberRepository.existsByTeamIdAndUserId(
-                                    team.getId(), currentUserId))
-                    .toList();
-        }
-
-        if (securityUtils.isEmployee()) {
-            return teamMemberRepository.findByUserId(currentUserId)
-                    .stream()
-                    .map(member -> teamRepository.findById(member.getTeamId())
-                            .orElse(null))
-                    .filter(Objects::nonNull)
-                    .toList();
-        }
-
-        throw new AccessDeniedException(
-                "You are not authorized to view teams");
+        requireAuthenticatedRead();
+        return teamRepository.findAll();
     }
 
     // GET TEAM BY ID
     @Transactional(readOnly = true)
     public Team getTeamById(Long id) {
+
+        requireAuthenticatedRead();
 
         if (id == null) {
             throw new IllegalArgumentException("Team ID is required");
@@ -107,29 +75,6 @@ public class TeamService {
                 .orElseThrow(() ->
                         new IllegalArgumentException(
                                 "Team not found with ID: " + id));
-
-        if (isAdminOrOrganizer()) {
-            return team;
-        }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException("Authentication is required");
-        }
-
-        boolean isTeamLead = securityUtils.isTeamLead()
-                && Objects.equals(
-                        team.getTeamLeadUserId(), currentUserId);
-
-        boolean isMember =
-                teamMemberRepository.existsByTeamIdAndUserId(
-                        id, currentUserId);
-
-        if (!isTeamLead && !isMember) {
-            throw new AccessDeniedException(
-                    "You are not authorized to view this team");
-        }
 
         return team;
     }
@@ -215,5 +160,11 @@ public class TeamService {
 
         return securityUtils.isAdmin()
                 || securityUtils.isOrganizer();
+    }
+
+    private void requireAuthenticatedRead() {
+        if (securityUtils.getCurrentUserId() == null) {
+            throw new AccessDeniedException("Authentication is required");
+        }
     }
 }

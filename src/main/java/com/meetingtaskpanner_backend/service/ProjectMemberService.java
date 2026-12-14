@@ -102,6 +102,8 @@ public class ProjectMemberService {
     @Transactional(readOnly = true)
     public List<ProjectMember> getProjectMembers(Long projectId) {
 
+        requireAuthenticatedRead();
+
         if (projectId == null) {
             throw new IllegalArgumentException(
                     "Project ID is required");
@@ -110,8 +112,6 @@ public class ProjectMemberService {
         Project project = projectRepository.findById(projectId)
                 .orElseThrow(() ->
                         new IllegalArgumentException("Project not found"));
-
-        validateProjectViewAccess(project);
 
         return projectMemberRepository.findByProjectId(projectId);
     }
@@ -125,18 +125,8 @@ public class ProjectMemberService {
             throw new IllegalArgumentException("User not found");
         }
 
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException(
-                    "Authentication is required");
-        }
-
-        if (!isAdminOrOrganizer()
-                && !Objects.equals(currentUserId, userId)) {
-
-            throw new AccessDeniedException(
-                    "You can only view your own project memberships");
+        if (securityUtils.getCurrentUserId() == null) {
+            throw new AccessDeniedException("Authentication is required");
         }
 
         return projectMemberRepository.findByUserId(userId);
@@ -189,38 +179,10 @@ public class ProjectMemberService {
                 "You are not authorized to manage this project's members");
     }
 
-    // ================= PROJECT VIEW ACCESS =================
-
-    private void validateProjectViewAccess(Project project) {
-
-        if (isAdminOrOrganizer()) {
-            return;
+    private void requireAuthenticatedRead() {
+        if (securityUtils.getCurrentUserId() == null) {
+            throw new AccessDeniedException("Authentication is required");
         }
-
-        Long currentUserId = securityUtils.getCurrentUserId();
-
-        if (currentUserId == null) {
-            throw new AccessDeniedException(
-                    "Authentication is required");
-        }
-
-        // Project manager can view members.
-        if (Objects.equals(project.getManagerId(), currentUserId)) {
-            return;
-        }
-
-        // Direct project members, including team leads,
-        // can view project members.
-        boolean isMember =
-                projectMemberRepository.existsByProjectIdAndUserId(
-                        project.getId(), currentUserId);
-
-        if (isMember) {
-            return;
-        }
-
-        throw new AccessDeniedException(
-                "You are not authorized to view this project's members");
     }
 
     // ================= ADMIN AND ORGANIZER CHECK =================
